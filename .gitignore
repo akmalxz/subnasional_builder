@@ -1,0 +1,18 @@
+# Python and Virtual Environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# Subnasional Data & Output Folders (Keep your local data safe)
+input_2025/
+output_2025/
+temp_staging/
+_Separators/
+*.xlsx
+*.pdf
+*.csv
+
+# OS generated files
+.DS_Store
