@@ -2,58 +2,8 @@ import os
 import shutil
 from pathlib import Path
 
-# ==========================================
-# 1. THE ROUTING CONFIGURATION
-# ==========================================
-ELEMENT_ROUTING = {
-    '1.0 Cover': {'type': 'location_specific'},
-    '2.0 Pemakluman': {'type': 'location_specific'},
-    '3.0 Hakcipta': {'type': 'location_specific'},
-    '4.0 Kata Pengantar': {'type': 'location_specific'},
-    '5.0 Isi Kandungan': {'type': 'location_specific'},
-
-    '5.5 Latar Belakang Separator': {
-        'type': 'static_file', 
-        'filename': '5.5_LATAR BELAKANG.pdf' 
-    }, 
-    '6.0 Latar Belakang': {'type': 'location_specific'},
-
-    '6.5 Sosioekonomi Separator': {
-        'type': 'static_file',
-        'filename': '6.5_SEPINTAS LALU SOSIOEKONOMI.pdf'
-    },
-    '7.0 Infografik': {'type': 'location_specific'},
-
-    '7.05 Ringkasan Penemuan Separator': {
-        'type': 'vip_conditional_static',
-        'filename': '7.0.5 RINGKASAN PENEMUAN.pdf' 
-    }, 
-    '7.1 Ringkasan Penemuan': {'type': 'vip_conditional'},
-
-    # Corrected back to non_vip_conditional_static!
-    '7.5 Indikator Sosial Separator': {
-        'type': 'non_vip_conditional_static',
-        'filename': '7.5_INDIKATOR SOSIAL.pdf' 
-    }, 
-    
-    '8.0 Jadual1-13': {'type': 'location_specific'},
-    
-    '9.0a Jadual Malaysia': {
-        'type': 'universal_shared', 
-        'folder': '9.0 Jadual Malaysia & Negeri/MALAYSIA'
-    },
-    '9.0b Jadual Negeri': {
-        'type': 'state_shared', 
-        'folder': '9.0 Jadual Malaysia & Negeri/NEGERI'
-    },
-    
-    '9.5 Maklumat Umum Separator': {
-        'type': 'static_file',
-        'filename': '9.5_MAKLUMAT UMUM.pdf'
-    },
-    '10.0 Maklumat Umum': {'type': 'state_shared'},
-    '11.0 Cover Belakang': {'type': 'state_shared'}
-}
+# Import the routing logic from our central config file
+from config import ELEMENT_ROUTING
 
 # ==========================================
 # 2. THE SEARCH HELPER
@@ -63,6 +13,10 @@ def find_matching_file(directory: Path, search_string: str) -> Path:
         return None
         
     for file in directory.glob('*.pdf'):
+        # --- KOD BARU: Abaikan fail tersembunyi Mac (mula dengan . atau ._) ---
+        if file.name.startswith('.'):
+            continue
+            
         if search_string.lower() in file.name.lower():
             return file
             
@@ -101,13 +55,17 @@ def stage_files_for_location(loc_data, input_base_dir, staging_base_dir):
             search_dir = Path(input_base_dir) / target_folder / state
             src_file = find_matching_file(search_dir, loc_code)
             
+        elif route_type == 'location_specific_flat':
+            search_dir = Path(input_base_dir) / target_folder
+            src_file = find_matching_file(search_dir, loc_code)
+            
         elif route_type == 'state_shared':
             search_dir = Path(input_base_dir) / target_folder
             src_file = find_matching_file(search_dir, state)
             
         elif route_type == 'universal_shared':
             search_dir = Path(input_base_dir) / target_folder
-            src_file = next(search_dir.glob('*.pdf'), None)
+            src_file = next((f for f in search_dir.glob('*.pdf') if not f.name.startswith('.')), None)
             
         elif route_type == 'static_file':
             exact_filename = config['filename']
@@ -116,6 +74,15 @@ def stage_files_for_location(loc_data, input_base_dir, staging_base_dir):
         elif route_type == 'vip_conditional':
             if is_vip:
                 search_dir = Path(input_base_dir) / target_folder / state
+                src_file = find_matching_file(search_dir, loc_code)
+            else:
+                print(f"  [SKIP] {route_key} (Not a VIP location)")
+                continue
+
+        elif route_type == 'vip_conditional_flat':
+            if is_vip:
+                # Notice we do NOT append ' / state' at the end of the path
+                search_dir = Path(input_base_dir) / target_folder
                 src_file = find_matching_file(search_dir, loc_code)
             else:
                 print(f"  [SKIP] {route_key} (Not a VIP location)")
@@ -141,7 +108,6 @@ def stage_files_for_location(loc_data, input_base_dir, staging_base_dir):
         if src_file and src_file.exists():
             prefix = route_key.split(' ')[0] 
             
-            # FIX 1: Prevent duplicate prefixes like "9.5_9.5_MAKLUMAT.pdf"
             if src_file.name.startswith(prefix):
                 dest_name = src_file.name
             else:
@@ -152,11 +118,9 @@ def stage_files_for_location(loc_data, input_base_dir, staging_base_dir):
             print(f"  [COPIED] {route_key} -> {dest_name}")
             staged_count += 1
             
-            # FIX 2: Auto-inject "00_BLANK PAGE.pdf" immediately after any Separator
             if "Separator" in route_key:
                 blank_src = Path(input_base_dir) / "00_BLANK PAGE.pdf"
                 if blank_src.exists():
-                    # We add a '1' to the prefix (e.g., 5.5 becomes 5.51) so the Merger sorts it right after the separator
                     blank_dest = staging_dir / f"{prefix}1_BLANK_PAGE.pdf"
                     shutil.copy(blank_src, blank_dest)
                     print(f"    ↳ [INSERTED] Blank Page -> {blank_dest.name}")
@@ -165,14 +129,16 @@ def stage_files_for_location(loc_data, input_base_dir, staging_base_dir):
 
         else:
             print(f"  [ERROR] Missing: Could not find required PDF in {target_folder if 'static' not in route_type else config.get('filename')}")
-            missing_files.append(route_key)
+            # Clean up the key name so the final report looks nice
+            clean_name = route_key.split(' ', 1)[1] if ' ' in route_key else route_key
+            missing_files.append(clean_name)
 
     # ==========================================
     # 4. DYNAMIC GATEKEEPER VALIDATION
     # ==========================================
     expected_count = 0
     for key, config in ELEMENT_ROUTING.items():
-        if config['type'] in ['vip_conditional', 'vip_conditional_static'] and not is_vip:
+        if config['type'] in ['vip_conditional', 'vip_conditional_static', 'vip_conditional_flat'] and not is_vip:
             continue
         if config['type'] == 'non_vip_conditional_static' and is_vip:
             continue
@@ -180,12 +146,15 @@ def stage_files_for_location(loc_data, input_base_dir, staging_base_dir):
     
     if staged_count == expected_count:
         print(f"  [SUCCESS] All {staged_count}/{expected_count} core files staged for {loc_code}.")
-        return True, staging_dir
+        # <-- CHANGED: Now returns the missing_files list
+        return True, staging_dir, missing_files
     else:
         print(f"  [FAILED] Found {staged_count}/{expected_count} files. Halting merge for {loc_code}.")
-        return False, staging_dir
+        # <-- CHANGED: Now returns the missing_files list
+        return False, staging_dir, missing_files
 
 if __name__ == "__main__":
+    from config import INPUT_DIR, STAGING_DIR
     sample_parlimen = {
         'kod_parlimen': 'P.001', 
         'nama_parlimen': 'Padang Besar', 
@@ -193,4 +162,5 @@ if __name__ == "__main__":
         'Mode': 'Parlimen', 
         'Is_VIP': False
     }
-    success, path = stage_files_for_location(sample_parlimen, "input_2025", "temp_staging")
+    # <-- CHANGED: Captures 3 variables
+    success, path, missing = stage_files_for_location(sample_parlimen, INPUT_DIR, STAGING_DIR)

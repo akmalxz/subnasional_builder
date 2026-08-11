@@ -3,11 +3,8 @@ from queue_builder import build_processing_queues
 from harvester import stage_files_for_location
 from merger import merge_staged_pdfs
 
-# Configuration Constants
-CSV_FILE = 'negeri_parlimen_dun.csv'
-INPUT_DIR = 'input_2025' # Matching the folder name from your terminal output
-STAGING_DIR = 'temp_staging'
-OUTPUT_DIR = 'output_2025'
+# Import all settings from our central config file
+from config import CSV_FILE, INPUT_DIR, STAGING_DIR, OUTPUT_DIR
 
 def run_pipeline():
     print("==================================================")
@@ -17,26 +14,27 @@ def run_pipeline():
     # 1. Build the Master Queues
     parlimen_queue, dun_queue = build_processing_queues(CSV_FILE)
     
-    # For safe testing, let's filter the queue to ONLY run Perlis Parliaments first.
-    # (To run the whole country, simply remove this filter block)
-    test_queue = [loc for loc in parlimen_queue if loc['nama_negeri'] == 'Perlis']
+    # Run the entire country queue
+    test_queue = parlimen_queue
     
     print(f"\n[INFO] Found {len(test_queue)} locations in the current batch queue.")
-    time.sleep(1) # Brief pause so you can read the output
+    time.sleep(1)
 
     # 2. The Master Assembly Loop
     success_count = 0
     fail_count = 0
+    error_summary = [] # <-- NEW: This list holds all our failure reports
 
     for loc_data in test_queue:
         loc_code = loc_data.get('kod_parlimen', loc_data.get('kod_dun'))
+        loc_name = loc_data.get('nama_parlimen', loc_data.get('nama_dun'))
         
         print(f"\n==================================================")
-        print(f"⚙️ PROCESSING: {loc_code} - {loc_data.get('nama_parlimen', loc_data.get('nama_dun'))}")
+        print(f"⚙️ PROCESSING: {loc_code} - {loc_name}")
         print(f"==================================================")
         
-        # Step A: Harvest and Stage
-        is_staged, staging_path = stage_files_for_location(loc_data, INPUT_DIR, STAGING_DIR)
+        # Step A: Harvest and Stage (Now unpacks 3 variables)
+        is_staged, staging_path, missing_files = stage_files_for_location(loc_data, INPUT_DIR, STAGING_DIR)
         
         # Step B: Merge if staging was successful
         if is_staged:
@@ -46,9 +44,13 @@ def run_pipeline():
             except Exception as e:
                 print(f"  [CRITICAL ERROR] Failed to merge {loc_code}: {e}")
                 fail_count += 1
+                # <-- NEW: Log a Critical Error
+                error_summary.append(f"❌ {loc_code} {loc_name} - Merge Failed: {e}") 
         else:
             print(f"  [SKIPPED] Assembly halted for {loc_code} due to missing files.")
             fail_count += 1
+            # <-- NEW: Log a Missing File Skip
+            error_summary.append(f"⚠️  {loc_code} {loc_name} - Missing {len(missing_files)} file(s): {', '.join(missing_files)}")
 
     # 3. Final Report
     print("\n==================================================")
@@ -57,6 +59,14 @@ def run_pipeline():
     print(f"Successfully Generated : {success_count} books")
     print(f"Failed / Skipped       : {fail_count} books")
     print("==================================================")
+
+    # <-- NEW: Print the beautiful summary block at the very end
+    if error_summary:
+        print("\n📋 ERROR & SKIP SUMMARY:")
+        print("--------------------------------------------------")
+        for error in error_summary:
+            print(error)
+        print("--------------------------------------------------")
 
 if __name__ == "__main__":
     run_pipeline()
